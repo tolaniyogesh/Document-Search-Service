@@ -1,0 +1,45 @@
+{
+  "index_patterns": ["docs_*"],
+  "priority": 100,
+  "template": {
+    "settings": {
+      "number_of_shards": 2,
+      "number_of_replicas": 1,
+      "refresh_interval": "1s",
+      "analysis": {
+        "analyzer": {
+          "content_analyzer": {
+            "type": "english",
+            "stopwords": "_english_"
+          }
+        }
+      }
+    },
+    "mappings": {
+      "dynamic": "strict",
+      "properties": {
+        "title": {
+          "type": "text",
+          "fields": {
+            "keyword": {"type": "keyword", "ignore_above": 512}
+          }
+        },
+        "content": {
+          "type": "text",
+          "analyzer": "content_analyzer"
+        },
+        "tenant_id": {"type": "keyword"},
+        "indexed_at": {"type": "date"},
+        "metadata": {
+          "type": "object",
+          "dynamic": true,
+          "properties": {
+            "author": {"type": "keyword"},
+            "tags": {"type": "keyword"},
+            "created_at": {"type": "date", "ignore_malformed": true}
+          }
+        }
+      }
+    }
+  }
+}

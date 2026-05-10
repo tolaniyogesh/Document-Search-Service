@@ -1,0 +1,153 @@
+version: "3.8"
+
+x-es-common: &es-common
+  image: docker.elastic.co/elasticsearch/elasticsearch:8.13.0
+  environment:
+    - discovery.seed_hosts=es01,es02,es03
+    - cluster.initial_master_nodes=es01,es02,es03
+    - cluster.name=search-cluster
+    - bootstrap.memory_lock=true
+    - xpack.security.enabled=false
+    - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
+  ulimits:
+    memlock:
+      soft: -1
+      hard: -1
+  networks:
+    - search-net
+  healthcheck:
+    test: ["CMD-SHELL", "curl -s http://localhost:9200/_cluster/health | grep -qE '\"status\":\"(green|yellow)\"'"]
+    interval: 15s
+    timeout: 10s
+    retries: 10
+    start_period: 60s
+
+services:
+  es01:
+    <<: *es-common
+    container_name: es01
+    environment:
+      - node.name=es01
+      - discovery.seed_hosts=es01,es02,es03
+      - cluster.initial_master_nodes=es01,es02,es03
+      - cluster.name=search-cluster
+      - bootstrap.memory_lock=true
+      - xpack.security.enabled=false
+      - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
+    volumes:
+      - es01-data:/usr/share/elasticsearch/data
+    ports:
+      - "9200:9200"
+
+  es02:
+    <<: *es-common
+    container_name: es02
+    environment:
+      - node.name=es02
+      - discovery.seed_hosts=es01,es02,es03
+      - cluster.initial_master_nodes=es01,es02,es03
+      - cluster.name=search-cluster
+      - bootstrap.memory_lock=true
+      - xpack.security.enabled=false
+      - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
+    volumes:
+      - es02-data:/usr/share/elasticsearch/data
+
+  es03:
+    <<: *es-common
+    container_name: es03
+    environment:
+      - node.name=es03
+      - discovery.seed_hosts=es01,es02,es03
+      - cluster.initial_master_nodes=es01,es02,es03
+      - cluster.name=search-cluster
+      - bootstrap.memory_lock=true
+      - xpack.security.enabled=false
+      - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
+    volumes:
+      - es03-data:/usr/share/elasticsearch/data
+
+  redis:
+    image: redis:7-alpine
+    container_name: redis
+    command: redis-server --save "" --appendonly no --maxmemory 256mb --maxmemory-policy allkeys-lru
+    ports:
+      - "6379:6379"
+    networks:
+      - search-net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build: .
+    container_name: search-api
+    env_file: .env
+    environment:
+      - ELASTICSEARCH_URL=http://es01:9200
+      - REDIS_URL=redis://redis:6379
+    ports:
+      - "8000:8000"
+    depends_on:
+      es01:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - search-net
+    restart: unless-stopped
+
+  worker:
+    build: .
+    container_name: search-worker
+    command: python -m app.core.indexing_worker
+    env_file: .env
+    environment:
+      - ELASTICSEARCH_URL=http://es01:9200
+      - REDIS_URL=redis://redis:6379
+    depends_on:
+      es01:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - search-net
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v2.51.0
+    container_name: prometheus
+    volumes:
+      - ./infrastructure/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+    networks:
+      - search-net
+
+  grafana:
+    image: grafana/grafana:10.4.0
+    container_name: grafana
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_AUTH_ANONYMOUS_ENABLED=true
+    volumes:
+      - ./infrastructure/monitoring/grafana_provisioning:/etc/grafana/provisioning:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    networks:
+      - search-net
+    depends_on:
+      - prometheus
+
+volumes:
+  es01-data:
+  es02-data:
+  es03-data:
+  grafana-data:
+
+networks:
+  search-net:
+    driver: bridge
